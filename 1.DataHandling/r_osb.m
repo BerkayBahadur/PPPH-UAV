@@ -1,146 +1,111 @@
 function [data] = r_osb(fname,data)
+% R_OSB  Read satellite observable-specific biases (Bias-SINEX OSB).
+%
+% Every satellite OSB record in the file is read, whatever its signal.
+%   data.osb.val.(sys).(code)(prn)  bias in seconds, NaN if not given
+%   data.osb.std.(sys).(code)(prn)  formal error in seconds
+%   data.osb.info                   product information:
+%       .ac      analysis centre (first 3 characters of the file name)
+%       .pcc_mw  true if satellite antenna PCO/PCV were applied when the
+%                Melbourne-Wubbena (wide-lane) biases were estimated
+% If a signal has several records, the one valid at the first
+% observation epoch is used.
 
-% GPS code
-osb.gps.c1c = zeros(32,1); osb.gps.c1l = zeros(32,1);
-osb.gps.c1x = zeros(32,1); osb.gps.c1w = zeros(32,1);
-osb.gps.c2l = zeros(32,1); osb.gps.c2s = zeros(32,1);
-osb.gps.c2x = zeros(32,1); osb.gps.c2w = zeros(32,1);
-% GPS phase
-osb.gps.l1c = zeros(32,1); osb.gps.l1l = zeros(32,1);
-osb.gps.l1x = zeros(32,1); osb.gps.l1w = zeros(32,1);
-osb.gps.l2l = zeros(32,1); osb.gps.l2s = zeros(32,1);
-osb.gps.l2x = zeros(32,1); osb.gps.l2w = zeros(32,1);
+nsat = struct('G',32,'R',26,'E',36,'C',62);
+osb.val = struct('G',struct(),'R',struct(),'E',struct(),'C',struct());
+osb.std = osb.val;
 
-% GLONASS code
-osb.glo.c1p = zeros(26,1); osb.glo.c2p = zeros(26,1);
-% GLONASS phase
-osb.glo.l1p = zeros(26,1); osb.glo.l2p = zeros(26,1);
+[~,nm,ext] = fileparts(fname);
+info.ac     = upper(nm(1:min(3,length(nm))));
+info.file   = [nm ext];
+info.pcc_mw = [];
 
-% Galileo code
-osb.gal.c1c = zeros(36,1); osb.gal.c1x = zeros(36,1);
-osb.gal.c5i = zeros(36,1); osb.gal.c5q = zeros(36,1);
-osb.gal.c5x = zeros(36,1);
-% Galileo phase
-osb.gal.l1c = zeros(36,1); osb.gal.l1x = zeros(36,1); 
-osb.gal.l5i = zeros(36,1); osb.gal.l5q = zeros(36,1);
-osb.gal.l5x = zeros(36,1);
-% BeiDou code
-osb.bds.c2i = zeros(62,1); osb.bds.c6i = zeros(62,1);
-% BeiDou phase
-osb.bds.l2i = zeros(62,1); osb.bds.l6i = zeros(62,1);
+% reference epoch: first observation
+tf = data.rnx.head.time.first;
+tref = datenum(tf(1),tf(2),tf(3),tf(4),tf(5),0);
 
 try
-    fid = fopen(fname);
-
-    while ~feof(fid)
-        line = fgetl(fid);
-        if length(line)>12
-            if strcmp(strtrim(line(1:4)),'OSB') && strcmp(line(12),'G') ...
-                    && isempty(strip(line(16:24)))
-                sno = sscanf(line(13:14),'%d');
-                sgn = line(26:28);
-                tm = sscanf(line(71:91),'%f')*10^-9;
-                if strcmp(sgn,'C1C')
-                    osb.gps.c1c(sno,1) = tm;
-                elseif strcmp(sgn,'C1L')
-                    osb.gps.c1l(sno,1) = tm;
-                elseif strcmp(sgn,'C1X')
-                    osb.gps.c1x(sno,1) = tm;
-                elseif strcmp(sgn,'C1W')
-                    osb.gps.c1w(sno,1) = tm;
-                elseif strcmp(sgn,'C2L')
-                    osb.gps.c2l(sno,1) = tm;
-                elseif strcmp(sgn,'C2S')
-                    osb.gps.c2s(sno,1) = tm;
-                elseif strcmp(sgn,'C2X')
-                    osb.gps.c2x(sno,1) = tm;
-                elseif strcmp(sgn,'C2W')
-                    osb.gps.c2w(sno,1) = tm;
-                elseif strcmp(sgn,'L1C')
-                    osb.gps.l1c(sno,1) = tm;
-                elseif strcmp(sgn,'L1L')
-                    osb.gps.l1l(sno,1) = tm;
-                elseif strcmp(sgn,'L1X')
-                    osb.gps.l1x(sno,1) = tm;
-                elseif strcmp(sgn,'L1W')
-                    osb.gps.l1w(sno,1) = tm;
-                elseif strcmp(sgn,'L2L')
-                    osb.gps.l2l(sno,1) = tm;
-                elseif strcmp(sgn,'L2S')
-                    osb.gps.l2s(sno,1) = tm;
-                elseif strcmp(sgn,'L2X')
-                    osb.gps.l2x(sno,1) = tm;
-                elseif strcmp(sgn,'L2W')
-                    osb.gps.l2w(sno,1) = tm; 
-                end
-    
-            elseif strcmp(strtrim(line(1:4)),'OSB') && strcmp(line(12),'R')...
-                    && isempty(strip(line(16:24)))
-                sno = sscanf(line(13:14),'%d');
-                sgn = line(26:28);
-                tm = sscanf(line(71:91),'%f')*10^-9;
-                if strcmp(sgn,'C1P')
-                    osb.glo.c1p(sno,1) = tm;
-                elseif strcmp(sgn,'C2P')
-                    osb.glo.c2p(sno,1) = tm;
-                elseif strcmp(sgn,'L1P')
-                    osb.glo.l1p(sno,1) = tm;
-                elseif strcmp(sgn,'L2P')
-                    osb.glo.l2p(sno,1) = tm;
-                end
-    
-            elseif strcmp(strtrim(line(1:4)),'OSB') && strcmp(line(12),'E')...
-                    && isempty(strip(line(16:24)))
-                sno = sscanf(line(13:14),'%d');
-                sgn = line(26:28);
-                tm = sscanf(line(71:91),'%f')*10^-9;
-                if strcmp(sgn,'C1C')
-                    osb.gal.c1c(sno,1) = tm;
-                elseif strcmp(sgn,'C1X')
-                    osb.gal.c1x(sno,1) = tm;
-                elseif strcmp(sgn,'C5I')
-                    osb.gal.c5i(sno,1) = tm;
-                elseif strcmp(sgn,'C5Q')
-                    osb.gal.c5q(sno,1) = tm;
-                elseif strcmp(sgn,'C5X')
-                    osb.gal.c5x(sno,1) = tm;
-                elseif strcmp(sgn,'L1C')
-                    osb.gal.l1c(sno,1) = tm;
-                elseif strcmp(sgn,'L1X')
-                    osb.gal.l1x(sno,1) = tm;
-                elseif strcmp(sgn,'L5I')
-                    osb.gal.l5i(sno,1) = tm;
-                elseif strcmp(sgn,'L5Q')
-                    osb.gal.l5q(sno,1) = tm;
-                elseif strcmp(sgn,'L5X')
-                    osb.gal.l5x(sno,1) = tm;
-                end
-    
-            elseif strcmp(strtrim(line(1:4)),'OSB') && strcmp(line(12),'C')...
-                    && isempty(strip(line(16:24)))
-                sno = sscanf(line(13:14),'%d');
-                sgn = line(26:28);
-                tm = sscanf(line(71:91),'%f')*10^-9;
-                if strcmp(sgn,'C2I')
-                    osb.bds.c2i(sno,1) = tm;
-                elseif strcmp(sgn,'C6I')
-                    osb.bds.c6i(sno,1) = tm;
-                elseif strcmp(sgn,'L2I')
-                    osb.bds.l2i(sno,1) = tm;
-                elseif strcmp(sgn,'L6I')
-                    osb.bds.l6i(sno,1) = tm;
-                end
-            end
-        end
-    end
-    
-    data.osb = osb;
-    fclose(fid);
+    txt = fileread(fname);
 catch ME
     data.err.cod = 1;
-    msg{1} = ['Error message:',ME.message];
-    data.err.msg = msg;
+    data.err.msg = {['Error message:',ME.message]};
     return
 end
+lines = regexp(txt,'\r?\n','split');
 
+covered = struct('G',struct(),'R',struct(),'E',struct(),'C',struct());
+ncyc = 0;
+for i=1:numel(lines)
+    line = lines{i};
+    if length(line)<92
+        % header keywords / comments
+        if contains(line,'SATELLITE_ANTENNA_PCC_APPLIED_TO_MW_LC')
+            info.pcc_mw = contains(upper(line),'YES');
+        elseif contains(upper(line),'WITHOUT APPLYING ANTENNA PCO')
+            info.pcc_mw = false;
+        end
+        continue
+    end
+    if ~strcmp(line(2:4),'OSB') || ~isempty(strtrim(line(16:24)))
+        if contains(line,'SATELLITE_ANTENNA_PCC_APPLIED_TO_MW_LC')
+            info.pcc_mw = contains(upper(line),'YES');
+        end
+        continue   % not a satellite OSB record
+    end
+    sys = line(12);
+    if ~isfield(nsat,sys), continue, end
+    prn = sscanf(line(13:14),'%d');
+    if isempty(prn) || prn<1 || prn>nsat.(sys), continue, end
+    sgn = strtrim(line(26:29));
+    if length(sgn)~=3 || ~isletter(sgn(1)), continue, end
+    unit = strtrim(line(66:69));
+    val  = sscanf(line(71:91),'%f');
+    sd   = sscanf(line(93:min(103,length(line))),'%f');
+    if isempty(val), continue, end
+    if strcmpi(unit,'ns')
+        val = val*1e-9;
+        if ~isempty(sd), sd = sd*1e-9; end
+    else
+        ncyc = ncyc + 1;   % cycle units are not supported
+        continue
+    end
+    if isempty(sd), sd = NaN; end
+
+    t1 = sinex_time(line(36:49));
+    t2 = sinex_time(line(51:64));
+    inside = (tref>=t1) && (tref<=t2 || t2<=t1);
+
+    if ~isfield(osb.val.(sys),sgn)
+        osb.val.(sys).(sgn) = NaN(nsat.(sys),1);
+        osb.std.(sys).(sgn) = NaN(nsat.(sys),1);
+        covered.(sys).(sgn) = false(nsat.(sys),1);
+    end
+    % a record valid at the reference epoch overrides any other record
+    if inside || (isnan(osb.val.(sys).(sgn)(prn)) && ~covered.(sys).(sgn)(prn))
+        osb.val.(sys).(sgn)(prn) = val;
+        osb.std.(sys).(sgn)(prn) = sd;
+        covered.(sys).(sgn)(prn) = covered.(sys).(sgn)(prn) || inside;
+    end
+end
+
+if isempty(info.pcc_mw)
+    info.pcc_mw = true;   % convention of most analysis centres
+end
+if ncyc>0
+    warning('PPPH:osb','%d OSB records given in cycles were ignored.',ncyc);
+end
+
+osb.info  = info;
+data.osb  = osb;
+end
+
+function t = sinex_time(s)
+% 'YYYY:DDD:SSSSS' -> datenum
+v = sscanf(strrep(s,':',' '),'%d');
+if numel(v)<3
+    t = NaN; return
+end
+yy = v(1);
+if yy<100, yy = yy + 2000; end
+t = datenum(yy,1,1) + v(2) - 1 + v(3)/86400;
 end

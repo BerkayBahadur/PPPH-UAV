@@ -34,6 +34,8 @@ try
     head.nob.gal = 1;
     head.nob.bds = 1;
 
+    head.glok = NaN(1,26);   % GLONASS frequency channel of each slot
+
     while 1
         tline = fgetl(fid);
         tag  = strtrim(tline(61:end));
@@ -194,6 +196,15 @@ try
                 
             case 'LEAP SECONDS'
                 head.time.leap = sscanf(tline(1:6),'%d');
+
+            case 'GLONASS SLOT / FRQ #'
+                tok = regexp(tline(5:min(60,end)),'R\s?(\d+)\s+(-?\d+)','tokens');
+                for it=1:numel(tok)
+                    slot = str2double(tok{it}{1});
+                    if slot>=1 && slot<=numel(head.glok)
+                        head.glok(slot) = str2double(tok{it}{2});
+                    end
+                end
                 
             case 'END OF HEADER'
                 break
@@ -226,9 +237,26 @@ try
         end
     end
 
+    % observation interval from the first epochs if the header has none
+    % (INTERVAL is an optional RINEX header record)
+    if isempty(head.time.int) || ~isfinite(head.time.int) || head.time.int <= 0
+        p0 = ftell(fid); te = [];
+        while ~feof(fid) && numel(te) < 10
+            l = fgetl(fid);
+            if ischar(l) && ~isempty(l) && l(1) == '>'
+                v = sscanf(l(3:end),'%f');
+                if numel(v) >= 7 && v(7) <= 1, te(end+1) = v(4)*3600 + v(5)*60 + v(6); end %#ok<AGROW>
+            end
+        end
+        fseek(fid,p0,'bof');
+        dte = diff(te); dte = dte(dte > 0);
+        if isempty(dte), error('observation interval could not be determined'); end
+        head.time.int = round(min(dte)*1000)/1000;
+    end
+
     data.rnx.head = head;
-    
-    %% 
+
+    %%
     if head.time.last == 86400
         fi = head.time.first(4,1)*3600 + head.time.first(5,1)*60 + head.time.first(6,1);
         la = head.time.last;
@@ -245,6 +273,13 @@ try
     cobs = NaN(max,62,head.nob.bds);
 
     eps  = NaN(max, 1);
+    % loss-of-lock indicators (LLI) of the phase observations
+    % (bit 0: lost lock, bit 1: half-cycle ambiguity unresolved)
+    glli = zeros(max,32,head.nob.gps,'uint8');
+    rlli = zeros(max,26,head.nob.glo,'uint8');
+    elli = zeros(max,36,head.nob.gal,'uint8');
+    clli = zeros(max,62,head.nob.bds,'uint8');
+    rdl  = @(t,u) (numel(t)>=u+14 && t(u+14)>='1' && t(u+14)<='9')*(t(min(end,u+14))-'0');
 
     epno = 0;
     lno  = 0;
@@ -254,6 +289,11 @@ try
 
         if ~isempty(tline) && strcmp(tline(1),'>')
             nep  = sscanf(tline(3:end),'%f');
+            if numel(nep) >= 8 && nep(7) > 1
+                % event flag 2-6: special records (no observations)
+                for i=1:nep(8), fgetl(fid); lno = lno + 1; end
+                continue
+            end
             epno = epno + 1;
             eps(epno,1) = nep(4)*3600 + nep(5)*60 + nep(6); 
             for i=1:nep(8)
@@ -274,8 +314,9 @@ try
                             elseif ~isempty(tls)
                                 if strcmp(head.seq.gps{nu}(1),'L')
                                     ff = str2double(head.seq.gps{nu}(2));
-                                    [~,wavl] = gnss_freq('G',k,ff);
+                                    [~,wavl] = gnss_freq('G',k,ff,head.glok);
                                     gobs(epno,k,nu) = tls*wavl;
+                                    glli(epno,k,nu) = rdl(tline,u);
                                 else
                                     gobs(epno,k,nu) = tls;
                                 end
@@ -285,7 +326,7 @@ try
 
                 elseif strcmp(tline(1),'R')
                     k   = sscanf(tline(2:3),'%d');
-                    if k>24
+                    if k>size(robs,2)
                         continue
                     else
                         nu  = 0;
@@ -297,8 +338,9 @@ try
                             elseif ~isempty(tls)
                                 if strcmp(head.seq.glo{nu}(1),'L')
                                     ff = str2double(head.seq.glo{nu}(2));
-                                    [~,wavl] = gnss_freq('R',k,ff);
+                                    [~,wavl] = gnss_freq('R',k,ff,head.glok);
                                     robs(epno,k,nu) = tls*wavl;
+                                    rlli(epno,k,nu) = rdl(tline,u);
                                 else
                                     robs(epno,k,nu) = tls;
                                 end
@@ -320,8 +362,9 @@ try
                             elseif ~isempty(tls)
                                 if strcmp(head.seq.gal{nu}(1),'L')
                                     ff = str2double(head.seq.gal{nu}(2));
-                                    [~,wavl] = gnss_freq('E',k,ff);
+                                    [~,wavl] = gnss_freq('E',k,ff,head.glok);
                                     eobs(epno,k,nu) = tls*wavl;
+                                    elli(epno,k,nu) = rdl(tline,u);
                                 else
                                     eobs(epno,k,nu) = tls;
                                 end
@@ -343,8 +386,9 @@ try
                             elseif ~isempty(tls)
                                 if strcmp(head.seq.bds{nu}(1),'L')
                                     ff = str2double(head.seq.bds{nu}(2));
-                                    [~,wavl] = gnss_freq('C',k,ff);
+                                    [~,wavl] = gnss_freq('C',k,ff,head.glok);
                                     cobs(epno,k,nu) = tls*wavl;
+                                    clli(epno,k,nu) = rdl(tline,u);
                                 else
                                     cobs(epno,k,nu) = tls;
                                 end
@@ -363,7 +407,15 @@ try
         eobs(epno+1:max,:,:) = [];
         cobs(epno+1:max,:,:) = [];
         eps(epno+1:max,:) = [];
+        glli(epno+1:max,:,:) = [];
+        rlli(epno+1:max,:,:) = [];
+        elli(epno+1:max,:,:) = [];
+        clli(epno+1:max,:,:) = [];
     end
+    data.rnx.lli.gps = glli;
+    data.rnx.lli.glo = rlli;
+    data.rnx.lli.gal = elli;
+    data.rnx.lli.bds = clli;
 
     data.rnx.obs.gps = gobs;
     data.rnx.obs.glo = robs;

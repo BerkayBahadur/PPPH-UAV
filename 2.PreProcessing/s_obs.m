@@ -1,235 +1,195 @@
-function [data] = s_obs(data)
+function [data] = s_obs(data,options)
+% S_OBS  Select the dual-frequency observations of every satellite and
+% apply the satellite OSBs.
+%
+% The candidate frequency pairs and tracking modes come from
+% signal_config. For every satellite the first pair that is tracked during
+% most of the session is chosen; pairs whose four biases are available
+% are preferred, so that the satellite can take part in ambiguity
+% resolution.
+%
+% Output (satellite index k: G 1-32, R 33-58, E 59-94, C 95-156)
+%   data.rnx.sob(:,k,1:4)  P1 L1 P2 L2 in metres, biases removed
+%   data.rnx.pob(:,k)      1 if all four observations exist
+%   data.rnx.sig(k,1:4)    selected RINEX observables
+%   data.rnx.band(k,1:2)   selected RINEX bands
+%   data.rnx.fob(k)        1 if the satellite may take part in AR
+%   data.rnx.nob(k)        1 if one or more biases were missing (set to 0)
+%   data.freq, data.wavl   frequency (Hz) / wavelength (m) of each band
+%
+% options.UseNoBias (default 1): use satellites without biases in the
+% float solution (they never take part in AR). If 0 they are discarded.
+% options.system.gps/.glo/.gal/.bds (default 1): 0 leaves the constellation
+% out of the processing.
 
-c = 299792458;
+if nargin<2, options = struct; end
+useNoBias = ~isfield(options,'UseNoBias') || isempty(options.UseNoBias) || logical(options.UseNoBias);
+useSys = true(1,4);
+if isfield(options,'system') && isstruct(options.system)
+    fs = {'gps','glo','gal','bds'};
+    for s=1:4
+        if isfield(options.system,fs{s}) && ~isempty(options.system.(fs{s}))
+            useSys(s) = logical(options.system.(fs{s}));
+        end
+    end
+end
+
+c   = 299792458;
+cfg = signal_config;
+
+sysl = 'GREC';
+fld  = {'gps','glo','gal','bds'};
+off  = [0 32 58 94];
+nsat = [32 26 36 62];
+dpair = [1 2; 1 2; 1 5; 2 6];   % nominal pair for unused satellites
+
+glok = [];
+if isfield(data.rnx.head,'glok'), glok = data.rnx.head.glok; end
 
 rn = size(data.rnx.obs.ep,1);
-cn = size(data.rnx.obs.gps,2) + size(data.rnx.obs.glo,2) + size(data.rnx.obs.gal,2) + ...
-    size(data.rnx.obs.bds,2);
+cn = sum(nsat);
+pob  = zeros(rn,cn);
+sob  = NaN(rn,cn,4);
+sig  = repmat({''},cn,4);
+band = NaN(cn,2);
+fob  = zeros(cn,1);
+nob  = zeros(cn,1);
+freq = NaN(cn,2);
+wavl = NaN(cn,2);
 
-pob = NaN(rn,cn);
-sob = NaN(rn,cn,4);
-sos.gps = cell(4,1); sos.glo = cell(4,1);
-sos.gal = cell(4,1); sos.bds = cell(4,1);
-fob = NaN(cn,1);
+for s=1:4
+    sys = sysl(s);
+    for prn=1:nsat(s)
+        k = off(s) + prn;
+        for j=1:2
+            [freq(k,j),wavl(k,j)] = gnss_freq(sys,prn,dpair(s,j),glok);
+        end
+    end
 
-%GPS
-prg1 = 'WCLX';
-gp1 = NaN; gl1 = NaN;
-for pi = 1:length(prg1)
-    p1 = strcat('C1',prg1(pi));
-    if any(strcmp(data.rnx.head.seq.gps,p1))
-        gp1 = find(strcmp(data.rnx.head.seq.gps,p1));
-        sos.gps{1} = p1;
-        break
-    end
-end
-for pi = 1:length(prg1)
-    l1 = strcat('L1',prg1(pi));
-    if any(strcmp(data.rnx.head.seq.gps,l1))
-        gl1 = find(strcmp(data.rnx.head.seq.gps,l1));
-        sos.gps{2} = l1;
-        break
-    end
-end
-prg2 = 'WSLX';
-gp2 = NaN; gl2 = NaN;
-for pi = 1:length(prg2)
-    p2 = strcat('C2',prg2(pi));
-    if any(strcmp(data.rnx.head.seq.gps,p2))
-        gp2 = find(strcmp(data.rnx.head.seq.gps,p2));
-        sos.gps{3} = p2;
-        break
-    end
-end
-for pi = 1:length(prg2)
-    l2 = strcat('L2',prg2(pi));
-    if any(strcmp(data.rnx.head.seq.gps,l2))
-        gl2 = find(strcmp(data.rnx.head.seq.gps,l2));
-        sos.gps{4} = l2;
-        break
-    end
-end
-if ~any(isnan([gp1,gl1,gp2,gl2]))
-    [obb] = d_osbtype(data,'G',sos.gps);
-    p1 = data.rnx.obs.gps(:,:,gp1) - (obb.ob1.*c)';
-    l1 = data.rnx.obs.gps(:,:,gl1) - (obb.ob2.*c)';
-    p2 = data.rnx.obs.gps(:,:,gp2) - (obb.ob3.*c)';
-    l2 = data.rnx.obs.gps(:,:,gl2) - (obb.ob4.*c)';
+    if ~useSys(s), continue, end
+    obs = data.rnx.obs.(fld{s});
+    seq = data.rnx.head.seq.(fld{s});
+    if isempty(obs) || all(cellfun(@isempty,seq)), continue, end
+    sc = cfg.(sys);
 
-    pob(:,1:32) = ~isnan(p1+l1+p2+l2);
-    sob(:,1:32,1) = p1;
-    sob(:,1:32,2) = l1;
-    sob(:,1:32,3) = p2;
-    sob(:,1:32,4) = l2;
+    for prn=1:min(nsat(s),size(obs,2))
+        k = off(s) + prn;
+        best = [];
+        for p=1:size(sc.pairs,1)
+            cand = pick_pair(obs,seq,prn,sc.pairs(p,:),sc,data.osb,sys,cfg);
+            if isempty(cand), continue, end
+            cand.p = p;
+            best = [best cand]; %#ok<AGROW>
+        end
+        if isempty(best), continue, end
 
-    dod = obb.ob1 + obb.ob2 + obb.ob3 + obb.ob4;
-    fob(1:32) = dod~=0;
-end
+        % pairs tracked for at least half of the best coverage
+        cnt = [best.cnt];
+        ok  = best(cnt >= 0.5*max(cnt));
+        sel = ok(find([ok.allb],1));      % prefer complete bias set
+        if isempty(sel), sel = ok(1); end
+        if ~sel.allb && ~useNoBias, continue, end
 
-% GLONASS
-prr = 'PC';
-rp1 = NaN; rl1 = NaN;
-for pi = 1:length(prr)
-    p1 = strcat('C1',prr(pi));
-    if any(strcmp(data.rnx.head.seq.glo,p1))
-        rp1 = find(strcmp(data.rnx.head.seq.glo,p1));
-        sos.glo{1} = p1;
-        break
-    end
-end
-for pi = 1:length(prr)
-    l1 = strcat('L1',prr(pi));
-    if any(strcmp(data.rnx.head.seq.glo,l1))
-        rl1 = find(strcmp(data.rnx.head.seq.glo,l1));
-        sos.glo{2} = l1;
-        break
-    end
-end
-rp2 = NaN; rl2 = NaN;
-for pi = 1:length(prr)
-    p2 = strcat('C2',prr(pi));
-    if any(strcmp(data.rnx.head.seq.glo,p2))
-        rp2 = find(strcmp(data.rnx.head.seq.glo,p2));
-        sos.glo{3} = p2;
-        break
-    end
-end
-for pi = 1:length(prr)
-    l2 = strcat('L2',prr(pi));
-    if any(strcmp(data.rnx.head.seq.glo,l2))
-        rl2 = find(strcmp(data.rnx.head.seq.glo,l2));
-        sos.glo{4} = l2;
-        break
+        bb = sel.bias; bb(isnan(bb)) = 0;
+        for j=1:4
+            sob(:,k,j) = obs(:,prn,sel.idx(j)) - bb(j)*c;
+        end
+        pob(:,k)    = ~isnan(sum(sob(:,k,:),3));
+        sig(k,:)    = sel.code;
+        band(k,:)   = sel.band;
+        fob(k)      = sel.allb && sc.ar;
+        nob(k)      = ~sel.allb;
+        for j=1:2
+            [freq(k,j),wavl(k,j)] = gnss_freq(sys,prn,sel.band(j),glok);
+        end
     end
 end
 
-if ~any(isnan([rp1,rl1,rp2,rl2]))
-    [obb] = d_osbtype(data,'R',sos.glo);
-    p1 = data.rnx.obs.glo(:,:,rp1) - (obb.ob1.*c)';
-    l1 = data.rnx.obs.glo(:,:,rl1) - (obb.ob2.*c)';
-    p2 = data.rnx.obs.glo(:,:,rp2) - (obb.ob3.*c)';
-    l2 = data.rnx.obs.glo(:,:,rl2) - (obb.ob4.*c)';
+data.rnx.pob  = pob;
+data.rnx.sob  = sob;
+data.rnx.sig  = sig;
+data.rnx.band = band;
+data.rnx.fob  = fob;
+data.rnx.nob  = nob;
+data.freq     = freq;
+data.wavl     = wavl;
 
-    pob(:,33:58) = ~isnan(p1+l1+p2+l2);
-    sob(:,33:58,1) = p1;
-    sob(:,33:58,2) = l1;
-    sob(:,33:58,3) = p2;
-    sob(:,33:58,4) = l2;
-
-    dod = obb.ob1 + obb.ob2 + obb.ob3 + obb.ob4;
-    fob(33:58) = dod~=0;
+if ~any(pob(:))
+    error('s_obs: no usable dual-frequency observations (check options.system and the signals in signal_config).');
 end
-% Galileo
-pre1 = 'CX';
-ep1 = NaN; el1 = NaN;
-for pi = 1:length(pre1)
-    p1 = strcat('C1',pre1(pi));
-    if any(strcmp(data.rnx.head.seq.gal,p1))
-        ep1 = find(strcmp(data.rnx.head.seq.gal,p1));
-        sos.gal{1} = p1;
-        break
+if ~isfield(options,'Verbose') || isempty(options.Verbose) || options.Verbose > 0
+    print_summary(data,sysl,off,nsat,useSys);
+end
+end
+
+% -------------------------------------------------------------------------
+function cand = pick_pair(obs,seq,prn,pair,sc,osb,sys,cfg)
+% Choose code and phase observables of both bands of one pair.
+cand = [];
+code = cell(1,4); idx = zeros(1,4); bias = NaN(1,4);
+for j=1:2
+    bnd = pair(j);
+    fn  = ['b' num2str(bnd)];
+    if ~isfield(sc.attr,fn), return, end
+    for t=1:2   % 1 code (C), 2 phase (L)
+        typ = 'CL';
+        [o,i,b] = pick_obs(obs,seq,prn,[typ(t) num2str(bnd)],sc.attr.(fn),osb,sys,cfg);
+        if isempty(o), return, end
+        n = (j-1)*2 + t;           % order: P1 L1 P2 L2
+        code{n} = o; idx(n) = i; bias(n) = b;
     end
 end
-for pi = 1:length(pre1)
-    l1 = strcat('L1',pre1(pi));
-    if any(strcmp(data.rnx.head.seq.gal,l1))
-        el1 = find(strcmp(data.rnx.head.seq.gal,l1));
-        sos.gal{2} = l1;
-        break
-    end
-end
-ep2 = NaN; el2 = NaN;
-pre5 = 'IQX';
-for pi = 1:length(pre5)
-    p2 = strcat('C5',pre5(pi));
-    if any(strcmp(data.rnx.head.seq.gal,p2))
-        ep2 = find(strcmp(data.rnx.head.seq.gal,p2));
-        sos.gal{3} = p2;
-        break
-    end
-end
-for pi = 1:length(pre5)
-    l2 = strcat('L5',pre5(pi));
-    if any(strcmp(data.rnx.head.seq.gal,l2))
-        el2 = find(strcmp(data.rnx.head.seq.gal,l2));
-        sos.gal{4} = l2;
-        break
-    end
+cnt = sum(~isnan(obs(:,prn,idx(1)) + obs(:,prn,idx(2)) + ...
+                 obs(:,prn,idx(3)) + obs(:,prn,idx(4))));
+if cnt==0, return, end
+cand.code = code;
+cand.idx  = idx;
+cand.bias = bias;
+cand.band = pair;
+cand.cnt  = cnt;
+cand.allb = ~any(isnan(bias));
 end
 
-if ~any(isnan([ep1,el1,ep2,el2]))
-    [obb] = d_osbtype(data,'E',sos.gal);
-    p1 = data.rnx.obs.gal(:,:,ep1) - (obb.ob1.*c)';
-    l1 = data.rnx.obs.gal(:,:,el1) - (obb.ob2.*c)';
-    p2 = data.rnx.obs.gal(:,:,ep2) - (obb.ob3.*c)';
-    l2 = data.rnx.obs.gal(:,:,el2) - (obb.ob4.*c)';
-
-    pob(:,59:94) = ~isnan(p1+l1+p2+l2);
-    sob(:,59:94,1) = p1;
-    sob(:,59:94,2) = l1;
-    sob(:,59:94,3) = p2;
-    sob(:,59:94,4) = l2;
-
-    dod = obb.ob1 + obb.ob2 + obb.ob3 + obb.ob4;
-    fob(59:94) = dod~=0;
-end
-
-% BeiDou
-prc = 'IQX';
-cp1 = NaN; cl1 = NaN;
-for pi = 1:length(prc)
-    p1 = strcat('C2',prc(pi));
-    if any(strcmp(data.rnx.head.seq.bds,p1))
-        cp1 = find(strcmp(data.rnx.head.seq.bds,p1));
-        sos.bds{1} = p1;
-        break
+function [o,i,b] = pick_obs(obs,seq,prn,pre,attrs,osb,sys,cfg)
+% First observed attribute with a bias, otherwise first observed attribute.
+o = ''; i = 0; b = NaN;
+for a = attrs
+    cd = [pre a];
+    ix = find(strcmp(seq,cd),1);
+    if isempty(ix) || ix>size(obs,3) || all(isnan(obs(:,prn,ix))), continue, end
+    bv = get_osb(osb,sys,prn,cd,cfg);
+    if ~isnan(bv)
+        o = cd; i = ix; b = bv;
+        return
+    end
+    if isempty(o)
+        o = cd; i = ix;            % keep as fallback, look for one with bias
     end
 end
-for pi = 1:length(prc)
-    l1 = strcat('L2',prc(pi));
-    if any(strcmp(data.rnx.head.seq.bds,l1))
-        cl1 = find(strcmp(data.rnx.head.seq.bds,l1));
-        sos.bds{2} = l1;
-        break
-    end
 end
-cp2 = NaN; cl2 = NaN;
-for pi = 1:length(prc)
-    p2 = strcat('C6',prc(pi));
-    if any(strcmp(data.rnx.head.seq.bds,p2))
-        cp2 = find(strcmp(data.rnx.head.seq.bds,p2));
-        sos.bds{3} = p2;
-        break
-    end
-end
-for pi = 1:length(prc)
-    l2 = strcat('L6',prc(pi));
-    if any(strcmp(data.rnx.head.seq.bds,l2))
-        cl2 = find(strcmp(data.rnx.head.seq.bds,l2));
-        sos.bds{4} = l2;
-        break
-    end
-end
-if ~any(isnan([cp1,cl1,cp2,cl2]))
-    [obb] = d_osbtype(data,'C',sos.bds);
-    p1 = data.rnx.obs.bds(:,:,cp1) - (obb.ob1.*c)';
-    l1 = data.rnx.obs.bds(:,:,cl1) - (obb.ob2.*c)';
-    p2 = data.rnx.obs.bds(:,:,cp2) - (obb.ob3.*c)';
-    l2 = data.rnx.obs.bds(:,:,cl2) - (obb.ob4.*c)';
 
-    pob(:,95:156) = ~isnan(p1+l1+p2+l2);
-    sob(:,95:156,1) = p1;
-    sob(:,95:156,2) = l1;
-    sob(:,95:156,3) = p2;
-    sob(:,95:156,4) = l2;
-
-    dod = obb.ob1 + obb.ob2 + obb.ob3 + obb.ob4;
-    fob(95:156) = dod~=0;
+function print_summary(data,sysl,off,nsat,useSys) %#ok<INUSL>
+names = {'GPS','GLONASS','Galileo','BeiDou'};
+fprintf('Signal selection (bias product: %s)\n',data.osb.info.file);
+for s=1:4
+    if ~useSys(s)
+        fprintf('  %-8s: not used (options.system)\n',names{s});
+        continue
+    end
+    ks = off(s) + (1:nsat(s));
+    used = ks(any(data.rnx.pob(:,ks)==1,1));
+    if isempty(used)
+        fprintf('  %-8s: no usable satellites\n',names{s});
+        continue
+    end
+    combos = cellfun(@(a,b,c,d) [a ' ' b ' ' c ' ' d], ...
+        data.rnx.sig(used,1),data.rnx.sig(used,2),data.rnx.sig(used,3),data.rnx.sig(used,4),'UniformOutput',false);
+    [uc,~,ic] = unique(combos);
+    txt = '';
+    for u=1:numel(uc)
+        txt = [txt sprintf('%s (%d)  ',uc{u},sum(ic==u))]; %#ok<AGROW>
+    end
+    fprintf('  %-8s: %2d sats | AR-eligible %2d | no bias %2d | %s\n',names{s}, ...
+        numel(used),sum(data.rnx.fob(used)),sum(data.rnx.nob(used)),strtrim(txt));
 end
-%
-data.rnx.pob = pob;
-data.rnx.sob = sob;
-data.rnx.sos = sos;
-data.rnx.fob = fob;
-
 end
