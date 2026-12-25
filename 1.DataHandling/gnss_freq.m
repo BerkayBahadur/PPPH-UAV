@@ -1,83 +1,81 @@
-function [freq,wavl] = gnss_freq(sys,prn,fno)
+function [freq,wavl] = gnss_freq(sys,prn,fno,glok)
+% GNSS_FREQ  Carrier frequency (Hz) and wavelength (m) of a RINEX band.
+%   sys  : 'G','R','E','C','J','S'
+%   prn  : satellite number (used for GLONASS FDMA channels)
+%   fno  : RINEX band number (1,2,5,6,7,8 ...)
+%   glok : optional GLONASS frequency channel numbers indexed by slot,
+%          normally read from the RINEX header (GLONASS SLOT / FRQ #).
+% Unknown combinations return NaN.
 
 c = 299792458;
-
-glok = [1 -4 5 6 1 -4 5 6 -2 -7 0 -1 -2 -7 0 -1 4 -3 3 2 4 -3 3 2 0 0];
+f0 = 10.23e6;
+freq = NaN;
 
 switch sys
-    case 'G'
-        if fno==1
-            freq = 10.23*10^6*154;
-            wavl = c/freq;
-        elseif fno==2
-            freq = 10.23*10^6*120;
-            wavl = c/freq;
-        elseif fno==5
-            freq = 10.23*10^6*115;
-            wavl = c/freq;
+    case {'G','J'}
+        switch fno
+            case 1, freq = f0*154;
+            case 2, freq = f0*120;
+            case 5, freq = f0*115;
+            case 6, freq = f0*125;
         end
     case 'R'
-        if fno==1
-            k = 9/16;
-            freq = (1602 + k*glok(prn))*10^6;
-            wavl = c/freq;
-        elseif fno==2
-            k = 7/16;
-            freq = (1246 + k*glok(prn))*10^6;
-            wavl = c/freq;
-        elseif fno==3
-            freq = 10.23*10^6*117.5;
-            wavl = c/freq;
-        elseif fno==4
-            freq = 10.23*10^6*156.5;
-            wavl = c/freq;
-        elseif fno==6
-            freq = 10.23*10^6*122;
-            wavl = c/freq;
+        switch fno
+            case {1,2}
+                k = glo_channel(prn,nargin>3 && ~isempty(glok),glok);
+                if fno==1
+                    freq = (1602 + 9/16*k)*1e6;
+                else
+                    freq = (1246 + 7/16*k)*1e6;
+                end
+            case 3, freq = f0*117.5;
+            case 4, freq = f0*156.5;
+            case 6, freq = f0*122;
         end
     case 'E'
-        if fno==1
-            freq = 10.23*10^6*154;
-            wavl = c/freq;
-        elseif fno==5
-            freq = 10.23*10^6*115;
-            wavl = c/freq;
-        elseif fno==6
-            freq = 10.23*10^6*125;
-            wavl = c/freq;
-        elseif fno==7
-            freq = 10.23*10^6*118;
-            wavl = c/freq;
-        elseif fno==8
-            freq = 10.23*10^6*116.5;
-            wavl = c/freq;
+        switch fno
+            case 1, freq = f0*154;
+            case 5, freq = f0*115;
+            case 6, freq = f0*125;
+            case 7, freq = f0*118;
+            case 8, freq = f0*116.5;
         end
     case 'C'
-        if fno==1
-            freq = 10.23*10^6*154;
-            wavl = c/freq;
-        elseif fno==2
-            freq = 10.23*10^6*152.6;
-            wavl = c/freq;
-        elseif fno==5
-            freq = 10.23*10^6*115;
-            wavl = c/freq;
-        elseif fno==6
-            freq = 10.23*10^6*124;
-            wavl = c/freq;
-        elseif fno==7
-            freq = 10.23*10^6*118;
-            wavl = c/freq;
-        elseif fno==8
-            freq = 10.23*10^6*116.5;
-            wavl = c/freq;
+        switch fno
+            case 1, freq = f0*154;
+            case 2, freq = f0*152.6;
+            case 5, freq = f0*115;
+            case 6, freq = f0*124;
+            case 7, freq = f0*118;
+            case 8, freq = f0*116.5;
         end
     case 'S'
-        if fno==1
-            freq = 10.23*10^6*154;
-            wavl = c/freq;
-        elseif fno==5
-            freq = 10.23*10^6*115;
-            wavl = c/freq;
+        switch fno
+            case 1, freq = f0*154;
+            case 5, freq = f0*115;
         end
+end
+wavl = c/freq;
+end
+
+function k = glo_channel(prn,useHeader,glok)
+% Channels from the RINEX header if available, otherwise a built-in table
+% (slots 1-24 valid 2022-2024, slots 25-26 from IGS RINEX headers of 2024;
+% may change when satellites are replaced).
+persistent warned
+tab = [1 -4 5 6 1 -4 5 6 -2 -7 0 -1 -2 -7 0 -1 4 -3 3 2 4 -3 3 2 -5 -6];
+k = NaN;
+hasHeader = useHeader && any(~isnan(glok));
+if hasHeader && prn<=numel(glok) && ~isnan(glok(prn))
+    k = glok(prn);
+elseif prn<=numel(tab)
+    k = tab(prn);
+    % warn only if the header gives no channels at all (slots that are not
+    % listed in the header are simply not observed)
+    if ~hasHeader && isempty(warned)
+        warning('PPPH:glonass', ['GLONASS frequency channels not found in the ' ...
+            'RINEX header; a built-in table is used.']);
+        warned = true;
+    end
+end
 end

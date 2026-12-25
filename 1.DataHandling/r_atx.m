@@ -1,468 +1,234 @@
-function [data] = r_atx(fname,data)
+function [data] = r_atx(fname,data,uatx,anttype)
+% R_ATX  Read satellite and receiver antenna corrections (ANTEX 1.4).
+%
+%   uatx    : optional user ANTEX file with receiver antennas that are not
+%             in the IGS file (e.g. embedded UAV antennas); searched only
+%             for the receiver antenna, after fname
+%   anttype : optional receiver antenna type ('MODEL RADOME'); overrides
+%             the RINEX header (needed when the header field is empty)
+% Antenna types are compared with repeated blanks collapsed, so
+% 'TALHC882E NONE' matches 'TALHC882E       NONE'.
+%
+% PCO/PCV are stored per RINEX band number (1..9):
+%   atx.gps/glo/gal/bds.neu(prn,:,band)   PCO north/east/up (mm)
+%                      .nad{prn,band}     non-azimuth-dependent PCV (mm)
+%                      .adp{prn,band}     azimuth-dependent PCV (mm), 1st column azimuth
+%                      .daz(prn,:)        [dazi zen1 zen2 dzen]
+%                      .sys               system character
+%   atx.rcv.neu(s,:,band), .nad{s,band}, .adp{s,band}, .daz
+%       with s = 1 GPS, 2 GLONASS, 3 Galileo, 4 BeiDou
+%   atx.rcv.found  true if the RINEX antenna type was found
+% Satellite entries are used only if they are valid at the first
+% observation epoch (VALID FROM / VALID UNTIL).
 
 if data.err.cod == 1
     return
 end
 
-try
-    [fid,~] = fopen(fname);
+nb = 9;
+fld  = {'gps','glo','gal','bds'};
+sysl = 'GREC';
+nsat = [32 26 36 62];
+for s=1:4
+    atx.(fld{s}).neu = zeros(nsat(s),3,nb);
+    atx.(fld{s}).nad = cell(nsat(s),nb);
+    atx.(fld{s}).adp = cell(nsat(s),nb);
+    atx.(fld{s}).daz = zeros(nsat(s),4);
+    atx.(fld{s}).sys = sysl(s);
+end
+atx.rcv.neu = zeros(4,3,nb);
+atx.rcv.nad = cell(4,nb);
+atx.rcv.adp = cell(4,nb);
+atx.rcv.daz = zeros(1,4);
+atx.rcv.found = false;
 
+if nargin < 3, uatx = ''; end
+if nargin < 4, anttype = ''; end
+type = '';
+if ~isempty(anttype)
+    type = anttype;
+elseif isfield(data.rnx.head,'ant') && isfield(data.rnx.head.ant,'type')
     type = data.rnx.head.ant.type;
+end
+type = normtype(type);
+atx.rcv.type = type;
 
-    atx.gps.daz = zeros(32,4);
-    atx.glo.daz = zeros(26,4);
-    atx.gal.daz = zeros(36,4);
-    atx.bds.daz = zeros(62,4);
+tf = data.rnx.head.time.first;
+tref = datenum(tf(1),tf(2),tf(3),tf(4),tf(5),0);
 
-    atx.gps.neu = zeros(32,3,2);
-    atx.glo.neu = zeros(26,3,2);
-    atx.gal.neu = zeros(36,3,2);
-    atx.bds.neu = zeros(62,3,2);
-
-    atx.gps.nad = cell(32,2);
-    atx.glo.nad = cell(26,2);
-    atx.gal.nad = cell(36,2);
-    atx.bds.nad = cell(62,2);
-
-    atx.gps.adp = cell(32,2);
-    atx.glo.adp = cell(26,2);
-    atx.gal.adp = cell(36,2);
-    atx.bds.adp = cell(62,2);
-
-    atx.rcv.neu = zeros(1,3,8);
-    atx.rcv.nad = cell(1,8);
-    atx.rcv.adp = cell(1,8);
-    atx.rcv.daz = zeros(1,4);
-    
-    linenum = 0;
-    while ~feof(fid)
-        tline = fgetl(fid); linenum = linenum + 1;
-        tag   = strtrim(tline(61:end));
-        if strcmp(tag,'START OF ANTENNA')
-            tline = fgetl(fid); linenum = linenum + 1;
-            tag   = strtrim(tline(61:end));
-
-            if strcmp(tag,'TYPE / SERIAL NO') && strcmp(tline(21),'G')
-                sno = sscanf(tline(22:23),'%d');
-                if sno>size(atx.gps.neu,1)
-                    continue
-                end
-                
-                while ~strcmp(tag,'END OF ANTENNA')
-                    tline = fgetl(fid); linenum = linenum + 1;
-                    tag   = strtrim(tline(61:end));
-    
-                    if strcmp(tag,'DAZI')
-                        dazi = sscanf(tline(3:8),'%f');
-                        atx.gps.daz(sno,1) = dazi;
-                    end
-                    if strcmp(tag,'ZEN1 / ZEN2 / DZEN')
-                        dzen = sscanf(tline(3:20),'%f');
-                        atx.gps.daz(sno,2:4) = dzen';
-                        nzen = (dzen(2)-dzen(1))/dzen(3) + 1;
-                    end
-                    if strcmp(tag,'START OF FREQUENCY') && strcmp(tline(4:6),'G01')
-                        fno = 1;
-                        tline = fgetl(fid); linenum = linenum + 1;
-                        tag   = strtrim(tline(61:end));
-                        if strcmp(tag,'NORTH / EAST / UP')
-                            atx.gps.neu(sno,:,fno) = sscanf(tline,'%f',[1,3]);
-                            tline = fgetl(fid); linenum = linenum + 1;
-                            atx.gps.nad{sno,fno} = sscanf(tline(9:end),'%f',[1,nzen]);
-                            if dazi~=0
-                                nn = 360/dazi + 1;
-                                adp = NaN(nn,nzen+1);
-                                for i=1:nn
-                                    tline = fgetl(fid);
-                                    linenum = linenum + 1;
-                                    adp(i,:) = sscanf(tline,'%f',[1,nzen+1]);
-                                end
-                                atx.gps.adp{sno,fno} = adp;
-                            end
-                        end
-                    elseif strcmp(tag,'START OF FREQUENCY') && strcmp(tline(4:6),'G02')
-                        fno = 2;
-                        tline = fgetl(fid); linenum = linenum + 1;
-                        tag   = strtrim(tline(61:end));
-                        if strcmp(tag,'NORTH / EAST / UP')
-                            atx.gps.neu(sno,:,fno) = sscanf(tline,'%f',[1,3]);
-                            tline = fgetl(fid); linenum = linenum + 1;
-                            atx.gps.nad{sno,fno} = sscanf(tline(9:end),'%f',[1,nzen]);
-                            if dazi~=0
-                                nn = 360/dazi + 1;
-                                adp = NaN(nn,nzen+1);
-                                for i=1:nn
-                                    tline = fgetl(fid);
-                                    linenum = linenum + 1;
-                                    adp(i,:) = sscanf(tline,'%f',[1,nzen+1]);
-                                end
-                                atx.gps.adp{sno,fno} = adp;
-                            end
-                        end
-                    end
-                end
-
-            elseif strcmp(tag,'TYPE / SERIAL NO') && strcmp(tline(21),'R')
-                sno = sscanf(tline(22:23),'%d');
-                if sno>size(atx.glo.neu,1) 
-                    continue
-                end
-
-                while ~strcmp(tag,'END OF ANTENNA')
-                    tline = fgetl(fid); linenum = linenum + 1;
-                    tag   = strtrim(tline(61:end));
-    
-                    if strcmp(tag,'DAZI')
-                        dazi = sscanf(tline(3:8),'%f');
-                        atx.glo.daz(sno,1) = dazi;
-                    end
-                    if strcmp(tag,'ZEN1 / ZEN2 / DZEN')
-                        dzen = sscanf(tline(3:20),'%f');
-                        atx.glo.daz(sno,2:4) = dzen';
-                        nzen = (dzen(2)-dzen(1))/dzen(3) + 1;
-                    end
-                    if strcmp(tag,'START OF FREQUENCY') && strcmp(tline(4:6),'R01')
-                        fno = 1;
-                        tline = fgetl(fid); linenum = linenum + 1;
-                        tag   = strtrim(tline(61:end));
-                        if strcmp(tag,'NORTH / EAST / UP')
-                            atx.glo.neu(sno,:,fno) = sscanf(tline,'%f',[1,3]);
-                            tline = fgetl(fid); linenum = linenum + 1;
-                            atx.glo.nad{sno,fno} = sscanf(tline(9:end),'%f',[1,nzen]);
-                            if dazi~=0
-                                nn = 360/dazi + 1;
-                                adp = NaN(nn,nzen+1);
-                                for i=1:nn
-                                    tline = fgetl(fid);
-                                    linenum = linenum + 1;
-                                    adp(i,:) = sscanf(tline,'%f',[1,nzen+1]);
-                                end
-                                atx.glo.adp{sno,fno} = adp;
-                            end
-                        end
-                    elseif strcmp(tag,'START OF FREQUENCY') && strcmp(tline(4:6),'R02')
-                        fno = 2;
-                        tline = fgetl(fid); linenum = linenum + 1;
-                        tag   = strtrim(tline(61:end));
-                        if strcmp(tag,'NORTH / EAST / UP')
-                            atx.glo.neu(sno,:,fno) = sscanf(tline,'%f',[1,3]);
-                            tline = fgetl(fid); linenum = linenum + 1;
-                            atx.glo.nad{sno,fno} = sscanf(tline(9:end),'%f',[1,nzen]);
-                            if dazi~=0
-                                nn = 360/dazi + 1;
-                                adp = NaN(nn,nzen+1);
-                                for i=1:nn
-                                    tline = fgetl(fid);
-                                    linenum = linenum + 1;
-                                    adp(i,:) = sscanf(tline,'%f',[1,nzen+1]);
-                                end
-                                atx.glo.adp{sno,fno} = adp;
-                            end
-                        end
-                    end
-                end
-
-            elseif strcmp(tag,'TYPE / SERIAL NO') && strcmp(tline(21),'E')
-                sno = sscanf(tline(22:23),'%d');
-                if sno>size(atx.gal.neu,1)
-                    continue
-                end
-
-                while ~strcmp(tag,'END OF ANTENNA')
-                    tline = fgetl(fid); linenum = linenum + 1;
-                    tag   = strtrim(tline(61:end));
-    
-                    if strcmp(tag,'DAZI')
-                        dazi = sscanf(tline(3:8),'%f');
-                        atx.gal.daz(sno,1) = dazi;
-                    end 
-                    if strcmp(tag,'ZEN1 / ZEN2 / DZEN')
-                        dzen = sscanf(tline(3:20),'%f');
-                        atx.gal.daz(sno,2:4) = dzen';
-                        nzen = (dzen(2)-dzen(1))/dzen(3) + 1;
-                    end
-                    if strcmp(tag,'START OF FREQUENCY') && strcmp(tline(4:6),'E01')
-                        fno = 1;
-                        tline = fgetl(fid); linenum = linenum + 1;
-                        tag   = strtrim(tline(61:end));
-                        if strcmp(tag,'NORTH / EAST / UP')
-                            atx.gal.neu(sno,:,fno) = sscanf(tline,'%f',[1,3]);
-                            tline = fgetl(fid); linenum = linenum + 1;
-                            atx.gal.nad{sno,fno} = sscanf(tline(9:end),'%f',[1,nzen]);
-                            if dazi~=0
-                                nn = 360/dazi + 1;
-                                adp = NaN(nn,nzen+1);
-                                for i=1:nn
-                                    tline = fgetl(fid);
-                                    linenum = linenum + 1;
-                                    adp(i,:) = sscanf(tline,'%f',[1,nzen+1]);
-                                end
-                                atx.gal.adp{sno,fno} = adp;
-                            end
-                        end
-                    elseif strcmp(tag,'START OF FREQUENCY') && strcmp(tline(4:6),'E05')
-                        fno = 2;
-                        tline = fgetl(fid); linenum = linenum + 1;
-                        tag   = strtrim(tline(61:end));
-                        if strcmp(tag,'NORTH / EAST / UP')
-                            atx.gal.neu(sno,:,fno) = sscanf(tline,'%f',[1,3]);
-                            tline = fgetl(fid); linenum = linenum + 1;
-                            atx.gal.nad{sno,fno} = sscanf(tline(9:end),'%f',[1,nzen]);
-                            if dazi~=0
-                                nn = 360/dazi + 1;
-                                adp = NaN(nn,nzen+1);
-                                for i=1:nn
-                                    tline = fgetl(fid);
-                                    linenum = linenum + 1;
-                                    adp(i,:) = sscanf(tline,'%f',[1,nzen+1]);
-                                end
-                                atx.gal.adp{sno,fno} = adp;
-                            end
-                        end
-                    end
-                end
-
-            elseif strcmp(tag,'TYPE / SERIAL NO') && strcmp(tline(21),'C')
-                sno = sscanf(tline(22:23),'%d');
-                if sno>size(atx.bds.neu,1)
-                    continue
-                end
-                while ~strcmp(tag,'END OF ANTENNA')
-                    tline = fgetl(fid); linenum = linenum + 1;
-                    tag   = strtrim(tline(61:end));
-    
-                    if strcmp(tag,'DAZI')
-                        dazi = sscanf(tline(3:8),'%f');
-                        atx.bds.daz(sno,1) = dazi;
-                    end
-                    if strcmp(tag,'ZEN1 / ZEN2 / DZEN')
-                        dzen = sscanf(tline(3:20),'%f');
-                        atx.bds.daz(sno,2:4) = dzen';
-                        nzen = (dzen(2)-dzen(1))/dzen(3) + 1;
-                    end
-                    if strcmp(tag,'START OF FREQUENCY') && strcmp(tline(4:6),'C02')
-                        fno = 1;
-                        tline = fgetl(fid); linenum = linenum + 1;
-                        tag   = strtrim(tline(61:end));
-                        if strcmp(tag,'NORTH / EAST / UP')
-                            atx.bds.neu(sno,:,fno) = sscanf(tline,'%f',[1,3]);
-                            tline = fgetl(fid);
-                            linenum = linenum + 1;
-                            atx.bds.nad{sno,fno} = sscanf(tline(9:end),'%f',[1,nzen]);
-                            if dazi~=0
-                                nn = 360/dazi + 1;
-                                adp = NaN(nn,nzen+1);
-                                for i=1:nn
-                                    tline = fgetl(fid);
-                                    linenum = linenum + 1;
-                                    adp(i,:) = sscanf(tline,'%f',[1,nzen+1]);
-                                end
-                                atx.bds.adp{sno,fno} = adp;
-                            end
-                        end
-                    elseif strcmp(tag,'START OF FREQUENCY') && strcmp(tline(4:6),'C06')
-                        fno = 2;
-                        tline = fgetl(fid); linenum = linenum + 1;
-                        tag   = strtrim(tline(61:end));
-                        if strcmp(tag,'NORTH / EAST / UP')
-                            atx.bds.neu(sno,:,fno) = sscanf(tline,'%f',[1,3]);
-                            tline = fgetl(fid); linenum = linenum + 1;
-                            atx.bds.nad{sno,fno} = sscanf(tline(9:end),'%f',[1,nzen]);
-                            if dazi~=0
-                                nn = 360/dazi + 1;
-                                adp = NaN(nn,nzen+1);
-                                for i=1:nn
-                                    tline = fgetl(fid);
-                                    linenum = linenum + 1;
-                                    adp(i,:) = sscanf(tline,'%f',[1,nzen+1]);
-                                end
-                                atx.bds.adp{sno,fno} = adp;
-                            end
-                        end
-                    end
-                end
-                
-            elseif strcmp(tag,'TYPE / SERIAL NO') && strcmp(strtrim(tline(1:20)),type)
-                while ~strcmp(tag,'END OF ANTENNA')
-                    tline = fgetl(fid); linenum = linenum + 1;
-                    tag   = strtrim(tline(61:end));
-    
-                    if strcmp(tag,'DAZI')
-                        dazi = sscanf(tline(3:8),'%f');
-                        atx.rcv.daz(1) = dazi; 
-                    end
-                    if strcmp(tag,'ZEN1 / ZEN2 / DZEN')
-                        dzen = sscanf(tline(3:20),'%f');
-                        atx.rcv.daz(2:4) = dzen';
-                        nzen = (dzen(2)-dzen(1))/dzen(3) + 1;
-                    end
-                    if strcmp(tag,'START OF FREQUENCY') && strcmp(tline(4:6),'G01')
-                        fno = 1;
-                        tline = fgetl(fid);
-                        tag   = strtrim(tline(61:end));
-                        if strcmp(tag,'NORTH / EAST / UP')
-                            atx.rcv.neu(1,:,fno) = sscanf(tline,'%f',[1,3]);
-                            tline = fgetl(fid); linenum = linenum + 1;
-                            atx.rcv.nad{:,fno} = sscanf(tline(9:end),'%f',[1,nzen]);
-                            if dazi~=0
-                                nn = 360/dazi + 1;
-                                adp = NaN(nn,nzen+1);
-                                for i=1:nn
-                                    tline = fgetl(fid);
-                                    linenum = linenum + 1;
-                                    adp(i,:) = sscanf(tline,'%f',[1,nzen+1]);
-                                end
-                                atx.rcv.adp{:,fno} = adp;
-                            end
-                        end
-                    elseif strcmp(tag,'START OF FREQUENCY') && strcmp(tline(4:6),'G02')
-                        fno = 2;
-                        tline = fgetl(fid); linenum = linenum + 1;
-                        tag   = strtrim(tline(61:end));
-                        if strcmp(tag,'NORTH / EAST / UP')
-                            atx.rcv.neu(1,:,fno) = sscanf(tline,'%f',[1,3]);
-                            tline = fgetl(fid); linenum = linenum + 1;
-                            atx.rcv.nad{:,fno} = sscanf(tline(9:end),'%f',[1,nzen]);
-                            if dazi~=0
-                                nn = 360/dazi + 1;
-                                adp = NaN(nn,nzen+1);
-                                for i=1:nn
-                                    tline = fgetl(fid);
-                                    linenum = linenum + 1;
-                                    adp(i,:) = sscanf(tline,'%f',[1,nzen+1]);
-                                end
-                                atx.rcv.adp{:,fno} = adp;
-                            end
-                        end
-                    elseif strcmp(tag,'START OF FREQUENCY') && strcmp(tline(4:6),'R01')
-                        fno = 3;
-                        tline = fgetl(fid); linenum = linenum + 1;
-                        tag   = strtrim(tline(61:end));
-                        if strcmp(tag,'NORTH / EAST / UP')
-                            atx.rcv.neu(1,:,fno) = sscanf(tline,'%f',[1,3]);
-                            tline = fgetl(fid); linenum = linenum + 1;
-                            atx.rcv.nad{:,fno} = sscanf(tline(9:end),'%f',[1,nzen]);
-                            if dazi~=0
-                                nn = 360/dazi + 1;
-                                adp = NaN(nn,nzen+1);
-                                for i=1:nn
-                                    tline = fgetl(fid);
-                                    linenum = linenum + 1;
-                                    adp(i,:) = sscanf(tline,'%f',[1,nzen+1]);
-                                end
-                                atx.rcv.adp{:,fno} = adp;
-                            end
-                        end
-                    elseif strcmp(tag,'START OF FREQUENCY') && strcmp(tline(4:6),'R02')
-                        fno = 4;
-                        tline = fgetl(fid); linenum = linenum + 1;
-                        tag   = strtrim(tline(61:end));
-                        if strcmp(tag,'NORTH / EAST / UP')
-                            atx.rcv.neu(1,:,fno) = sscanf(tline,'%f',[1,3]);
-                            tline = fgetl(fid); linenum = linenum + 1;
-                            atx.rcv.nad{:,fno} = sscanf(tline(9:end),'%f',[1,nzen]);
-                            if dazi~=0
-                                nn = 360/dazi + 1;
-                                adp = NaN(nn,nzen+1);
-                                for i=1:nn
-                                    tline = fgetl(fid);
-                                    linenum = linenum + 1;
-                                    adp(i,:) = sscanf(tline,'%f',[1,nzen+1]);
-                                end
-                                atx.rcv.adp{:,fno} = adp;
-                            end
-                        end
-                    elseif strcmp(tag,'START OF FREQUENCY') && strcmp(tline(4:6),'E01')
-                        fno = 5;
-                        tline = fgetl(fid); linenum = linenum + 1;
-                        tag   = strtrim(tline(61:end));
-                        if strcmp(tag,'NORTH / EAST / UP')
-                            atx.rcv.neu(1,:,fno) = sscanf(tline,'%f',[1,3]);
-                            tline = fgetl(fid); linenum = linenum + 1;
-                            atx.rcv.nad{:,fno} = sscanf(tline(9:end),'%f',[1,nzen]);
-                            if dazi~=0
-                                nn = 360/dazi + 1;
-                                adp = NaN(nn,nzen+1);
-                                for i=1:nn
-                                    tline = fgetl(fid);
-                                    linenum = linenum + 1;
-                                    adp(i,:) = sscanf(tline,'%f',[1,nzen+1]);
-                                end
-                                atx.rcv.adp{:,fno} = adp;
-                            end
-                        end
-                    elseif strcmp(tag,'START OF FREQUENCY') && strcmp(tline(4:6),'E05')
-                        fno = 6;
-                        tline = fgetl(fid); linenum = linenum + 1;
-                        tag   = strtrim(tline(61:end));
-                        if strcmp(tag,'NORTH / EAST / UP')
-                            atx.rcv.neu(1,:,fno) = sscanf(tline,'%f',[1,3]);
-                            tline = fgetl(fid); linenum = linenum + 1;
-                            atx.rcv.nad{:,fno} = sscanf(tline(9:end),'%f',[1,nzen]);
-                            if dazi~=0
-                                nn = 360/dazi + 1;
-                                adp = NaN(nn,nzen+1);
-                                for i=1:nn
-                                    tline = fgetl(fid);
-                                    linenum = linenum + 1;
-                                    adp(i,:) = sscanf(tline,'%f',[1,nzen+1]);
-                                end
-                                atx.rcv.adp{:,fno} = adp;
-                            end
-                        end
-                    elseif strcmp(tag,'START OF FREQUENCY') && strcmp(tline(4:6),'C02')
-                        fno = 7;
-                        tline = fgetl(fid); linenum = linenum + 1;
-                        tag   = strtrim(tline(61:end));
-                        if strcmp(tag,'NORTH / EAST / UP')
-                            atx.rcv.neu(1,:,fno) = sscanf(tline,'%f',[1,3]);
-                            tline = fgetl(fid); linenum = linenum + 1;
-                            atx.rcv.nad{:,fno} = sscanf(tline(9:end),'%f',[1,nzen]);
-                            if dazi~=0
-                                nn = 360/dazi + 1;
-                                adp = NaN(nn,nzen+1);
-                                for i=1:nn
-                                    tline = fgetl(fid);
-                                    linenum = linenum + 1;
-                                    adp(i,:) = sscanf(tline,'%f',[1,nzen+1]);
-                                end
-                                atx.rcv.adp{:,fno} = adp;
-                            end
-                        end
-                    elseif strcmp(tag,'START OF FREQUENCY') && strcmp(tline(4:6),'C06')
-                        fno = 8;
-                        tline = fgetl(fid); linenum = linenum + 1;
-                        tag   = strtrim(tline(61:end));
-                        if strcmp(tag,'NORTH / EAST / UP')
-                            atx.rcv.neu(1,:,fno) = sscanf(tline,'%f',[1,3]);
-                            tline = fgetl(fid); linenum = linenum + 1;
-                            atx.rcv.nad{:,fno} = sscanf(tline(9:end),'%f',[1,nzen]);
-                            if dazi~=0
-                                nn = 360/dazi + 1;
-                                adp = NaN(nn,nzen+1);
-                                for i=1:nn
-                                    tline = fgetl(fid);
-                                    linenum = linenum + 1;
-                                    adp(i,:) = sscanf(tline,'%f',[1,nzen+1]);
-                                end
-                                atx.rcv.adp{:,fno} = adp;
-                            end
-                        end
-                    end
-                end 
-            end
-        else
-            continue
-        end
-    end
-
-    data.atx = atx;
-    fclose('all');
-
+try
+    txt = fileread(fname);
 catch ME
     data.err.cod = 1;
-    msg{1} = ['Error message:',ME.message];
-    data.err.msg = msg;
+    data.err.msg = {['Error message:',ME.message]};
     return
 end
+L = regexp(txt,'\r?\n','split');
+nl = numel(L);
+
+i = 0;
+while i < nl
+    i = i + 1;
+    if ~strcmp(label(L{i}),'START OF ANTENNA'), continue, end
+    % collect the antenna block
+    j = i;
+    while j < nl && ~strcmp(label(L{j}),'END OF ANTENNA')
+        j = j + 1;
+    end
+    blk = L(i+1:j-1);
+    i = j;
+
+    hdr = blk{1};
+    if ~strcmp(label(hdr),'TYPE / SERIAL NO'), continue, end
+    sname = strtrim(pad60(hdr,21,40));
+    issat = length(sname)==3 && any(sname(1)==sysl) && all(isstrprop(sname(2:3),'digit'));
+
+    if issat
+        s = find(sysl==sname(1));
+        prn = str2double(sname(2:3));
+        if prn<1 || prn>nsat(s), continue, end
+        [ok,ant] = parse_block(blk,tref,true);
+        if ~ok, continue, end
+        f = fld{s};
+        atx.(f).daz(prn,:) = ant.daz;
+        for b=1:nb
+            if ~isempty(ant.nad{s,b})
+                atx.(f).neu(prn,:,b) = ant.neu(s,:,b);
+                atx.(f).nad{prn,b}   = ant.nad{s,b};
+                atx.(f).adp{prn,b}   = ant.adp{s,b};
+            end
+        end
+    elseif ~isempty(type) && strcmp(normtype(pad60(hdr,1,20)),type) && ~atx.rcv.found
+        [ok,ant] = parse_block(blk,tref,false);
+        if ~ok, continue, end
+        atx.rcv = set_rcv(atx.rcv,ant);
+    end
+end
+
+% user antenna file (receiver antennas only)
+if ~isempty(type) && ~atx.rcv.found && ~isempty(uatx)
+    try
+        U = regexp(fileread(uatx),'\r?\n','split');
+    catch ME
+        data.err.cod = 1;
+        data.err.msg = {['Error message:',ME.message]};
+        return
+    end
+    i = 0;
+    while i < numel(U) && ~atx.rcv.found
+        i = i + 1;
+        if ~strcmp(label(U{i}),'START OF ANTENNA'), continue, end
+        j = i;
+        while j < numel(U) && ~strcmp(label(U{j}),'END OF ANTENNA'), j = j + 1; end
+        blk = U(i+1:j-1);
+        i = j;
+        if isempty(blk) || ~strcmp(label(blk{1}),'TYPE / SERIAL NO'), continue, end
+        if strcmp(normtype(pad60(blk{1},1,20)),type)
+            [ok,ant] = parse_block(blk,tref,false);
+            if ok
+                atx.rcv = set_rcv(atx.rcv,ant);
+                fprintf('Receiver antenna "%s" read from the user antenna file %s\n',type,uatx);
+            end
+        end
+    end
+end
+
+if ~isempty(type) && ~atx.rcv.found
+    warning('PPPH:atx','Receiver antenna "%s" not found in %s: no receiver PCO/PCV applied.',type,fname);
+elseif isempty(type)
+    warning('PPPH:atx','No antenna type in the RINEX header: no receiver PCO/PCV applied.');
+end
+
+data.atx = atx;
+end
+
+% -------------------------------------------------------------------------
+function [ok,ant] = parse_block(blk,tref,checkValidity)
+sysl = 'GREC';
+nb = 9;
+ant.neu = zeros(4,3,nb);
+ant.nad = cell(4,nb);
+ant.adp = cell(4,nb);
+ant.daz = zeros(1,4);
+ok = true;
+dazi = 0; nzen = 0; t1 = -Inf; t2 = Inf;
+
+k = 1;
+while k <= numel(blk)
+    tl = blk{k};
+    lab = label(tl);
+    switch lab
+        case 'DAZI'
+            dazi = sscanf(tl(3:8),'%f');
+            ant.daz(1) = dazi;
+        case 'ZEN1 / ZEN2 / DZEN'
+            dz = sscanf(tl(3:20),'%f');
+            ant.daz(2:4) = dz';
+            nzen = round((dz(2)-dz(1))/dz(3)) + 1;
+        case 'VALID FROM'
+            t1 = antex_time(tl);
+        case 'VALID UNTIL'
+            t2 = antex_time(tl);
+        case 'START OF FREQUENCY'
+            s = find(sysl==tl(4),1);
+            b = str2double(tl(5:6));
+            k = k + 1;
+            if isempty(s) || isnan(b) || b<1 || b>nb
+                % skip this frequency
+                while k<=numel(blk) && ~strcmp(label(blk{k}),'END OF FREQUENCY'), k = k + 1; end
+                continue
+            end
+            ant.neu(s,:,b) = sscanf(blk{k},'%f',[1,3]);
+            k = k + 1;
+            ant.nad{s,b} = sscanf(blk{k}(9:end),'%f',[1,nzen]);
+            if dazi>0
+                na = round(360/dazi) + 1;
+                adp = NaN(na,nzen+1);
+                for a=1:na
+                    k = k + 1;
+                    adp(a,:) = sscanf(blk{k},'%f',[1,nzen+1]);
+                end
+                ant.adp{s,b} = adp;
+            end
+    end
+    k = k + 1;
+end
+
+if checkValidity && (tref<t1 || tref>t2)
+    ok = false;
+end
+end
+
+function rcv = set_rcv(rcv,ant)
+rcv.neu = ant.neu; rcv.nad = ant.nad; rcv.adp = ant.adp;
+rcv.daz = ant.daz;
+rcv.found = true;
+end
+
+function t = normtype(t)
+% antenna type and radome, single-blank separated; a missing radome is NONE
+% (IGS convention; some RINEX headers put the radome outside columns 21-40)
+t = regexprep(strtrim(t),'\s+',' ');
+if ~isempty(t) && ~contains(t,' '), t = [t ' NONE']; end
+end
+
+function lab = label(tl)
+if length(tl)>60
+    lab = strtrim(tl(61:end));
+else
+    lab = '';
+end
+end
+
+function s = pad60(tl,a,b)
+tl = [tl blanks(max(0,b-length(tl)))];
+s = tl(a:b);
+end
+
+function t = antex_time(tl)
+v = sscanf(tl(1:43),'%f');
+if numel(v)<6
+    t = NaN; return
+end
+t = datenum(v(1),v(2),v(3),v(4),v(5),v(6));
 end
