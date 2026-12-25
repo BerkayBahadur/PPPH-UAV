@@ -1,0 +1,48 @@
+cff-version: 1.2.0
+message: "If you use any version of PPPH-UAV, please cite the GPS Solutions paper below and state the version number of the software in the text of your article."
+type: software
+title: "PPPH-UAV"
+version: 1.0.0
+repository-code: "https://github.com/BerkayBahadur/PPPH-UAV"
+authors:
+  - family-names: Bahadur
+    given-names: Berkay
+    orcid: "https://orcid.org/0000-0003-3169-8862"
+  - family-names: Altuntas
+    given-names: Cemali
+    orcid: "https://orcid.org/0000-0002-9660-6124"
+  - family-names: Demirel
+    given-names: Yasin
+    orcid: "https://orcid.org/0000-0002-5582-984X"
+  - family-names: Ocalan
+    given-names: Taylan
+    orcid: "https://orcid.org/0000-0003-0861-013X"
+  - family-names: Türk
+    given-names: Tarık
+    orcid: "https://orcid.org/0000-0002-2671-7590"
+preferred-citation:
+  type: article
+  title: "PPPH-UAV: an open-source software to process raw GNSS data obtained from unmanned aerial vehicles for generating photogrammetric products"
+  journal: "GPS Solutions"
+  year: 2026
+  month: 4
+  volume: 30
+  issue: 2
+  start: 89
+  doi: "10.1007/s10291-026-02051-7"
+  authors:
+    - family-names: Bahadur
+      given-names: Berkay
+      orcid: "https://orcid.org/0000-0003-3169-8862"
+    - family-names: Altuntas
+      given-names: Cemali
+      orcid: "https://orcid.org/0000-0002-9660-6124"
+    - family-names: Demirel
+      given-names: Yasin
+      orcid: "https://orcid.org/0000-0002-5582-984X"
+    - family-names: Ocalan
+      given-names: Taylan
+      orcid: "https://orcid.org/0000-0003-0861-013X"
+    - family-names: Türk
+      given-names: Tarık
+      orcid: "https://orcid.org/0000-0002-2671-7590"
