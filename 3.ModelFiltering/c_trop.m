@@ -28,7 +28,7 @@ k2d = k2 - (k1*(mw/md)); % K/hPa
 
 ZWD_ap = (10^-6)*(k2d + (k3/Tm))*((Rd*e)/(gm*(la+1)));% meter
 
-[mfh,mfw] = c_vmf3ht(ah,aw,dmjd,dlat,dlon,hell,(pi/2 - Elv));
+[mfh,mfw] = t_vmf3(ah,aw,dmjd,dlat,dlon,hell,Elv);
 
 Trop = mfh*ZHD + mfw*ZWD_ap;
 Mwet = mfw;
