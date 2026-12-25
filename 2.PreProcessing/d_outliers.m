@@ -4,7 +4,7 @@ function [data] = d_outliers(data)
 sn = size(data.rnx.pob,2);
 
 %c  = 299792458; % m/s
-[frqs,~] = frequencies;
+frqs = data.freq;   % per-satellite frequencies of the selected pair
 
 int = data.rnx.head.time.int;
 if int<=1

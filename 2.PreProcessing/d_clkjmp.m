@@ -4,7 +4,7 @@ function [data] = d_clkjmp(data)
 en = size(data.rnx.pob,1);
 sn = size(data.rnx.pob,2);
 
-[frqs,~] = frequencies;
+frqs = data.freq;   % per-satellite frequencies of the selected pair
 
 c   = 299792458;% m/s
 pot  = NaN(en,sn);

@@ -27,7 +27,7 @@ else
     bmw  = 7.5;
 end
 
-[frqs,~] = frequencies;
+frqs = data.freq;   % per-satellite frequencies of the selected pair
 
 for k=1:sn
     karc = arc{k};
