@@ -1,0 +1,34 @@
+# GNSS data and products (large files; example data are on Zenodo)
+*.obs
+*.rnx
+*.crx
+*.[0-9][0-9][oOdDnNpPgG]
+*.SP3
+*.sp3
+*.CLK
+*.clk
+*.BIA
+*.bia
+*.atx
+*.blq
+*.gz
+*.Z
+*.zip
+
+# outputs
+*.pos
+6.Example/output.txt
+6.Example/FLY_0098_pix4d_input.csv
+
+# MATLAB
+*.asv
+*.autosave
+*.mex*
+slprj/
+*.mat
+!3.ModelFiltering/gpt3_5.mat
+!3.ModelFiltering/vmf3_coef.mat
+
+# OS / tools
+.DS_Store
+Thumbs.db
