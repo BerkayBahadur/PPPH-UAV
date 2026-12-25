@@ -2,7 +2,7 @@
 
 All notable changes to PPPH-UAV are documented in this file. Version numbers follow [Semantic Versioning](https://semver.org/).
 
-## [2.0.0] - Unreleased
+## [2.0.0] - 2026-12-25
 
 New version of the software by Berkay Bahadur. Items marked with **[results]** change the computed positions, so v2.0.0 does not give the same results as v1.0.0 for the same data.
 

@@ -2,7 +2,7 @@
 
 This directory holds the example of PPPH-UAV: a fixed-wing UAV flight of about 1 hour on 5 November 2022 (u-blox F9P, 5 Hz) with 1770 images. The script `proc_example.m` processes it from the raw observations to the camera input file of the photogrammetric software.
 
-This description is valid for v2.0.0. For v1.0.0, see the README of [that version](https://github.com/BerkayBahadur/PPPH-UAV/tree/v1.0.0/6.Example).
+This description is valid for v2.0.0. For v1.0.0, see the README of [that version](https://github.com/BerkayBahadur/PPPH-UAV/tree/v1.0.0/6.Example) and its own [dataset](https://doi.org/10.5281/zenodo.18981904).
 
 ### 📄 Files
 
@@ -23,7 +23,7 @@ This description is valid for v2.0.0. For v1.0.0, see the README of [that versio
 
 Due to GitHub's file size limits, the raw data and products are hosted on **Zenodo**.
 
-1. **Download the dataset:** [https://doi.org/10.5281/zenodo.18981904](https://doi.org/10.5281/zenodo.18981904)
+1. **Download the dataset:** [https://doi.org/10.5281/zenodo.25633709](https://doi.org/10.5281/zenodo.25633709)
 2. **Extract** the archive and place the files directly into this (`6.Example/`) folder.
 3. **Verify** that the files marked with "no" in the table are present.
 

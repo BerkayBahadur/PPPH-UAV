@@ -58,7 +58,7 @@ The accuracy columns are the formal standard deviations of the filter multiplied
 
 Due to GitHub's file size limitations, the GNSS data and products of the example are hosted on **Zenodo**.
 
-**Download the dataset here:** [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.18981904.svg)](https://doi.org/10.5281/zenodo.18981904)
+**Download the dataset here:** [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25633709.svg)](https://doi.org/10.5281/zenodo.25633709)
 
 The required files and the expected result are listed in [6.Example/README.md](6.Example/README.md).
 
