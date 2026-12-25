@@ -5,17 +5,21 @@ we=7.2921151467e-5;
 
 sp3int = data.sp3.sp3int;
 clkint = data.clk.clkint;
-rec    = data.rnx.head.rec.pos;
-if size(rec,1) ~= 1
-    rec = rec';
+rec    = data.rnx.head.rec.pos(:)';
+en = size(data.rnx.pob,1);
+% a-priori receiver position of every epoch (c_apos), else the header one
+if isfield(data.rnx,'recpos') && size(data.rnx.recpos,1) == en
+    recs = data.rnx.recpos;
+else
+    recs = repmat(rec,en,1);
 end
 
-en = size(data.rnx.pob,1);
 sn = size(data.rnx.pob,2);
 crt = NaN(en,7,sn);
 tfs = NaN(en,sn);
 
 for i=1:en
+    rec = recs(i,:);
     ls = find(data.rnx.pob(i,:) == 1);
     for k=ls
         if k<33
