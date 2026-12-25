@@ -2,7 +2,7 @@ cff-version: 1.2.0
 message: "If you use any version of PPPH-UAV, please cite the GPS Solutions paper below and state the version number of the software in the text of your article."
 type: software
 title: "PPPH-UAV"
-version: 1.0.0
+version: 2.0.0
 repository-code: "https://github.com/BerkayBahadur/PPPH-UAV"
 authors:
   - family-names: Bahadur
