@@ -145,6 +145,10 @@ If you use **any version** of PPPH-UAV in your research, please cite the followi
 }
 ```
 
+## 💰 Funding
+
+This work was supported by the Scientific and Technological Research Council of Türkiye (Project Grant Number: TÜBİTAK 122Y125) and Sivas Cumhuriyet University (CÜBAP M855).
+
 ## 🙏 License and Third-Party Components
 
 PPPH-UAV is distributed under the GNU General Public License, version 3 or later. See the [LICENSE](LICENSE) file.
